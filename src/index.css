@@ -1,0 +1,22 @@
+@import "tailwindcss";
+
+@theme {
+  --color-brand: #FF8C00;
+  --color-brand-dark: #E67E00;
+  --color-brand-light: #FFA500;
+}
+
+@layer utilities {
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+}
+
+body {
+  @apply bg-gray-50 antialiased;
+  font-family: 'Inter', sans-serif;
+}
