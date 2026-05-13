@@ -20,6 +20,85 @@ async function startServer() {
 
   app.use(express.json());
 
+  // --- EMAIL SERVICE ---
+  const nodemailer = await import("nodemailer");
+  const transporter = nodemailer.createTransport({
+    host: process.env.SMTP_HOST || "smtp.ethereal.email",
+    port: parseInt(process.env.SMTP_PORT || "587"),
+    secure: process.env.SMTP_SECURE === "true",
+    auth: {
+      user: process.env.SMTP_USER,
+      pass: process.env.SMTP_PASS,
+    },
+  });
+
+  app.post("/api/send-booking-email", async (req, res) => {
+    const { guestEmail, ownerEmail, bookingDetails } = req.body;
+
+    if (!guestEmail || !ownerEmail || !bookingDetails) {
+      return res.status(400).json({ error: "Missing required fields" });
+    }
+
+    try {
+      // Email to Guest
+      const guestMailOptions = {
+        from: `"StayEase" <${process.env.SMTP_USER || "noreply@stayease.com"}>`,
+        to: guestEmail,
+        subject: `Booking Confirmed: ${bookingDetails.listingTitle}`,
+        html: `
+          <h1>Booking Confirmation</h1>
+          <p>Hi there,</p>
+          <p>Your booking for <strong>${bookingDetails.listingTitle}</strong> has been successful.</p>
+          <p><strong>Details:</strong></p>
+          <ul>
+            <li>Move-in Date: ${bookingDetails.moveInDate}</li>
+            <li>Deposit Amount: ₹${bookingDetails.depositAmount}</li>
+            <li>Status: ${bookingDetails.status}</li>
+          </ul>
+          <p>Next steps: The property owner will contact you shortly to coordinate the move-in process.</p>
+          <p>Best regards,<br/>The StayEase Team</p>
+        `,
+      };
+
+      // Email to Owner
+      const ownerMailOptions = {
+        from: `"StayEase" <${process.env.SMTP_USER || "noreply@stayease.com"}>`,
+        to: ownerEmail,
+        subject: `New Booking Request: ${bookingDetails.listingTitle}`,
+        html: `
+          <h1>New Booking Received</h1>
+          <p>Hello,</p>
+          <p>You have a new booking for your property: <strong>${bookingDetails.listingTitle}</strong>.</p>
+          <p><strong>Booking Details:</strong></p>
+          <ul>
+            <li>Guest Email: ${guestEmail}</li>
+            <li>Move-in Date: ${bookingDetails.moveInDate}</li>
+            <li>Deposit Amount: ₹${bookingDetails.depositAmount}</li>
+          </ul>
+          <p>Please log in to your dashboard to manage this booking.</p>
+          <p>Best regards,<br/>The StayEase Team</p>
+        `,
+      };
+
+      if (process.env.SMTP_USER && process.env.SMTP_PASS) {
+        await Promise.all([
+          transporter.sendMail(guestMailOptions),
+          transporter.sendMail(ownerMailOptions),
+        ]);
+        console.log("Emails sent successfully to guest and owner");
+      } else {
+        console.log("SMTP credentials missing. Mocking email send.");
+        console.log("Guest Email:", guestMailOptions.html);
+        console.log("Owner Email:", ownerMailOptions.html);
+      }
+
+      res.json({ success: true, message: "Emails triggered successfully" });
+    } catch (error) {
+      console.error("Error sending email:", error);
+      res.status(500).json({ error: "Failed to send emails" });
+    }
+  });
+
   // --- CHAT & NOTIFICATION SERVICE HELPERS ---
   const sendNotification = (userId: string, notification: any) => {
     io.to(`user_${userId}`).emit("notification", {

@@ -41,7 +41,9 @@ CREATE TABLE bookings (
   listing_title TEXT,
   listing_image TEXT,
   price NUMERIC,
-  status TEXT DEFAULT 'pending' CHECK (status IN ('pending', 'confirmed', 'cancelled')),
+  move_in_date DATE,
+  deposit_amount NUMERIC,
+  status TEXT DEFAULT 'pending' CHECK (status IN ('pending', 'confirmed', 'cancelled', 'completed')),
   created_at TIMESTAMP WITH TIME ZONE DEFAULT TIMEZONE('utc'::text, NOW()) NOT NULL
 );
 

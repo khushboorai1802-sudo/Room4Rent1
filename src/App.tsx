@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { io } from "socket.io-client";
-import { supabase } from "./lib/supabase";
+import { supabase, isSupabaseConfigured } from "./lib/supabase";
 // @ts-ignore
-import Map, { Marker, Popup, NavigationControl, FullscreenControl } from "react-map-gl";
+import { Map, Marker, Popup, NavigationControl, FullscreenControl } from "react-map-gl";
 import "mapbox-gl/dist/mapbox-gl.css";
 import { 
   Search, 
@@ -18,6 +18,7 @@ import {
   Star,
   ChevronRight,
   ArrowLeft,
+  Calendar,
   Wifi,
   Shield,
   Utensils,
@@ -76,6 +77,8 @@ type Booking = {
   listingTitle: string;
   listingImage: string;
   price: number;
+  moveInDate?: string;
+  depositAmount?: number;
   status: string;
   createdAt: string;
 };
@@ -135,6 +138,67 @@ type FilterState = {
   location: string;
   type: string;
 };
+
+// --- CONSTANTS ---
+const MOCK_USER: User = {
+  id: "mock-user-123",
+  email: "demo@stayease.com",
+  name: "Demo User",
+  city: "Bangalore",
+  role: "user",
+  savedListings: []
+};
+
+const MOCK_LISTINGS: Listing[] = [
+  {
+    id: "1",
+    title: "Modern 1BHK in Indiranagar",
+    description: "Perfect for young professionals. Fully furnished with high-speed wifi.",
+    type: "1BHK",
+    price: 18000,
+    location: "Indiranagar, Bangalore",
+    images: ["https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?auto=format&fit=crop&q=80&w=800"],
+    amenities: ["Wifi", "Kitchen", "AC", "Laundry"],
+    ownerId: "owner-1",
+    status: "approved",
+    rating: 4.8,
+    reviewCount: 24,
+    latitude: 12.9716,
+    longitude: 77.6412
+  },
+  {
+    id: "2",
+    title: "Luxury PG for Women",
+    description: "Safe and secure PG with 3-tier security and home-cooked meals.",
+    type: "PG",
+    price: 12000,
+    location: "Koramangala, Bangalore",
+    images: ["https://images.unsplash.com/photo-1554995207-c18c203602cb?auto=format&fit=crop&q=80&w=800"],
+    amenities: ["Food", "Wifi", "Security", "Cleaning"],
+    ownerId: "owner-2",
+    status: "approved",
+    rating: 4.5,
+    reviewCount: 42,
+    latitude: 12.9352,
+    longitude: 77.6245
+  },
+  {
+    id: "3",
+    title: "Shared Flat near Manyata Tech Park",
+    description: "Looking for a flatmate for a spacious 3BHK. Techies preferred.",
+    type: "Shared",
+    price: 8500,
+    location: "Hebbal, Bangalore",
+    images: ["https://images.unsplash.com/photo-1484154218962-a197022b5858?auto=format&fit=crop&q=80&w=800"],
+    amenities: ["Kitchen", "Parking", "Gym", "Pool"],
+    ownerId: "owner-3",
+    status: "approved",
+    rating: 4.2,
+    reviewCount: 15,
+    latitude: 13.0358,
+    longitude: 77.5970
+  }
+];
 
 // --- COMPONENTS ---
 
@@ -307,6 +371,11 @@ const AuthScreen = ({ onLogin }: { onLogin: (user: User) => void }) => {
   const [step, setStep] = useState(1); // 1: input, 2: otp
 
   const handleEmailAuth = async () => {
+    if (!isSupabaseConfigured) {
+      alert("Authentication is currently unavailable. Please configure Supabase first.");
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       if (mode === "signup") {
@@ -367,6 +436,11 @@ const AuthScreen = ({ onLogin }: { onLogin: (user: User) => void }) => {
   };
 
   const handlePhoneAuth = async () => {
+    if (!isSupabaseConfigured) {
+      alert("Authentication is currently unavailable. Please configure Supabase first.");
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       if (step === 1) {
@@ -421,6 +495,15 @@ const AuthScreen = ({ onLogin }: { onLogin: (user: User) => void }) => {
 
   return (
     <div className="p-6 pt-16 max-w-md mx-auto h-full flex flex-col bg-white min-h-screen">
+      {!isSupabaseConfigured && (
+        <div className="mb-6 p-4 bg-amber-50 border border-amber-200 rounded-2xl text-amber-800 text-xs font-medium space-y-2">
+          <p className="font-bold flex items-center gap-2">
+            <Zap className="w-4 h-4" /> Supabase Not Configured
+          </p>
+          <p>Real authentication is currently disabled. Please add your Supabase credentials in the **Settings {"->"} Secrets** menu to enable login and signup.</p>
+        </div>
+      )}
+
       <div className="flex flex-col items-center mb-10">
         <div className="mb-6">
           <Logo size="lg" color="brand" />
@@ -625,31 +708,44 @@ const HomeScreen = ({ onSelectListing, user, onToggleSave, onNavigate, unreadCou
   });
 
   const fetchListings = async () => {
-    setLoading(true);
-    let query = supabase
-      .from('listings')
-      .select('*')
-      .eq('status', 'approved');
-    
-    if (filters.minPrice > 0) query = query.gte('price', filters.minPrice);
-    if (filters.maxPrice < 50000) query = query.lte('price', filters.maxPrice);
-    if (filters.type !== "All") query = query.eq('type', filters.type);
-    if (filters.location) query = query.ilike('location', `%${filters.location}%`);
-    if (searchQuery) query = query.ilike('title', `%${searchQuery}%`);
-    
-    const { data, error } = await query;
-    
-    if (data) {
-      // Filter by amenities client-side if needed, or if Supabase supports array contains
-      let filteredData = data;
-      if (filters.amenities.length > 0) {
-        filteredData = data.filter(l => 
-          filters.amenities.every(a => l.amenities.includes(a))
-        );
-      }
-      setListings(filteredData);
+    if (!isSupabaseConfigured) {
+      console.warn("Supabase not configured, showing MOCK_LISTINGS");
+      setListings(MOCK_LISTINGS);
+      setLoading(false);
+      return;
     }
-    setLoading(false);
+    setLoading(true);
+    try {
+      let query = supabase
+        .from('listings')
+        .select('*')
+        .eq('status', 'approved');
+      
+      if (filters.minPrice > 0) query = query.gte('price', filters.minPrice);
+      if (filters.maxPrice < 50000) query = query.lte('price', filters.maxPrice);
+      if (filters.type !== "All") query = query.eq('type', filters.type);
+      if (filters.location) query = query.ilike('location', `%${filters.location}%`);
+      if (searchQuery) query = query.ilike('title', `%${searchQuery}%`);
+      
+      const { data, error } = await query;
+      
+      if (error) throw error;
+      
+      if (data) {
+        // Filter by amenities client-side if needed, or if Supabase supports array contains
+        let filteredData = data;
+        if (filters.amenities.length > 0) {
+          filteredData = data.filter(l => 
+            filters.amenities.every(a => l.amenities.includes(a))
+          );
+        }
+        setListings(filteredData);
+      }
+    } catch (err: any) {
+      console.error("Error fetching listings:", err);
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -858,18 +954,29 @@ const WishlistScreen = ({ user, onSelectListing, onToggleSave }: { user: User, o
 
   useEffect(() => {
     const fetchSaved = async () => {
-      if (!user.savedListings || user.savedListings.length === 0) {
-        setListings([]);
+      if (!isSupabaseConfigured) {
+        setListings(MOCK_LISTINGS.slice(0, 2));
         setLoading(false);
         return;
       }
-      const { data, error } = await supabase
-        .from('listings')
-        .select('*')
-        .in('id', user.savedListings);
-      
-      if (data) setListings(data);
-      setLoading(false);
+      try {
+        if (!user.savedListings || user.savedListings.length === 0) {
+          setListings([]);
+          setLoading(false);
+          return;
+        }
+        const { data, error } = await supabase
+          .from('listings')
+          .select('*')
+          .in('id', user.savedListings);
+        
+        if (error) throw error;
+        if (data) setListings(data);
+      } catch (err) {
+        console.error("Error fetching saved listings:", err);
+      } finally {
+        setLoading(false);
+      }
     };
     fetchSaved();
   }, [user.savedListings]);
@@ -953,6 +1060,10 @@ const ReviewForm = ({ listingId, user, onReviewAdded }: { listingId: string, use
 
   const handleSubmit = async () => {
     if (!comment) return;
+    if (!isSupabaseConfigured) {
+      alert("Database not configured. Cannot submit review.");
+      return;
+    }
     setLoading(true);
     const { error } = await supabase
       .from('reviews')
@@ -1018,21 +1129,32 @@ const AdminScreen = ({ user, onBack, socket }: { user: User, onBack: () => void,
   const [reviews, setReviews] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const fetchReviews = async () => {
-    const { data, error } = await supabase
-      .from('reviews')
-      .select('*')
-      .order('created_at', { ascending: false });
-    
-    if (data) setReviews(data);
-    setLoading(false);
-  };
+    const fetchReviews = async () => {
+      if (!isSupabaseConfigured) {
+        setLoading(false);
+        return;
+      }
+      try {
+        const { data, error } = await supabase
+          .from('reviews')
+          .select('*')
+          .order('created_at', { ascending: false });
+        
+        if (error) throw error;
+        if (data) setReviews(data);
+      } catch (err) {
+        console.error("Error fetching reviews:", err);
+      } finally {
+        setLoading(false);
+      }
+    };
 
   useEffect(() => {
     fetchReviews();
   }, []);
 
   const handleModerate = async (id: string, status: string, userId: string) => {
+    if (!isSupabaseConfigured) return;
     const { error } = await supabase
       .from('reviews')
       .update({ status })
@@ -1118,28 +1240,39 @@ const AdminScreen = ({ user, onBack, socket }: { user: User, onBack: () => void,
   );
 };
 
-const ListingDetailsScreen = ({ listing, user, onBack, onBook, onToggleSave, onChat }: { listing: Listing, user: User, onBack: () => void, onBook: () => void, onToggleSave: (id: string) => void, onChat: (ownerId: string) => void }) => {
+const ListingDetailsScreen = ({ listing, user, onBack, onBook, onToggleSave, onChat }: { listing: Listing, user: User, onBack: () => void, onBook: (data: { moveInDate: string, depositAmount: number }) => void, onToggleSave: (id: string) => void, onChat: (ownerId: string) => void }) => {
   const [reviews, setReviews] = useState<Review[]>([]);
+  const [showBookingForm, setShowBookingForm] = useState(false);
+  const [bookingStep, setBookingStep] = useState(1);
+  const [moveInDate, setMoveInDate] = useState("");
+  const [depositAmount, setDepositAmount] = useState(listing.price); // Default to one month's rent
 
   const fetchReviews = async () => {
-    const { data, error } = await supabase
-      .from('reviews')
-      .select('*')
-      .eq('listing_id', listing.id)
-      .eq('status', 'approved')
-      .order('created_at', { ascending: false });
-    
-    if (data) {
-      setReviews(data.map((r: any) => ({
-        id: r.id,
-        listingId: r.listing_id,
-        userId: r.user_id,
-        userName: r.user_name,
-        rating: r.rating,
-        comment: r.comment,
-        isVerifiedResident: r.is_verified_resident,
-        createdAt: r.created_at
-      })));
+    if (!isSupabaseConfigured) return;
+    try {
+      const { data, error } = await supabase
+        .from('reviews')
+        .select('*')
+        .eq('listing_id', listing.id)
+        .eq('status', 'approved')
+        .order('created_at', { ascending: false });
+      
+      if (error) throw error;
+      
+      if (data) {
+        setReviews(data.map((r: any) => ({
+          id: r.id,
+          listingId: r.listing_id,
+          userId: r.user_id,
+          userName: r.user_name,
+          rating: r.rating,
+          comment: r.comment,
+          isVerifiedResident: r.is_verified_resident,
+          createdAt: r.created_at
+        })));
+      }
+    } catch (err) {
+      console.error("Error fetching reviews:", err);
     }
   };
 
@@ -1147,8 +1280,156 @@ const ListingDetailsScreen = ({ listing, user, onBack, onBook, onToggleSave, onC
     fetchReviews();
   }, [listing.id]);
 
+  const handleNextStep = () => {
+    if (bookingStep === 1 && !moveInDate) {
+      alert("Please select a move-in date");
+      return;
+    }
+    setBookingStep(prev => prev + 1);
+  };
+
+  const handleBooking = () => {
+    onBook({ moveInDate, depositAmount });
+  };
+
   return (
-    <div className="pb-24 bg-white min-h-screen">
+    <div className="pb-24 bg-white min-h-screen relative">
+      <AnimatePresence>
+        {showBookingForm && (
+          <motion.div
+            initial={{ y: "100%" }}
+            animate={{ y: 0 }}
+            exit={{ y: "100%" }}
+            transition={{ type: "spring", damping: 25, stiffness: 200 }}
+            className="fixed inset-0 bg-white z-50 flex flex-col"
+          >
+            <div className="p-6 border-b border-gray-100 flex items-center justify-between">
+              <button 
+                onClick={() => {
+                  if (bookingStep > 1) setBookingStep(p => p - 1);
+                  else setShowBookingForm(false);
+                }}
+                className="p-2 bg-gray-50 rounded-xl"
+              >
+                <ArrowLeft className="w-5 h-5 text-gray-900" />
+              </button>
+              <h3 className="text-xl font-black text-gray-900">
+                {bookingStep === 1 ? "Move-in Date" : "Deposit & Summary"}
+              </h3>
+              <div className="w-10" /> {/* Spacer */}
+            </div>
+
+            <div className="flex-1 p-6 overflow-y-auto">
+              <div className="flex gap-2 mb-8">
+                {[1, 2].map(i => (
+                  <div 
+                    key={i} 
+                    className={cn(
+                      "h-1.5 flex-1 rounded-full transition-all",
+                      i <= bookingStep ? "bg-brand" : "bg-gray-100"
+                    )} 
+                  />
+                ))}
+              </div>
+
+              {bookingStep === 1 ? (
+                <motion.div
+                  initial={{ opacity: 0, x: 20 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  className="space-y-6"
+                >
+                  <div className="text-center mb-8">
+                    <div className="w-20 h-20 bg-brand/10 rounded-full flex items-center justify-center mx-auto mb-4">
+                      <Calendar className="w-10 h-10 text-brand" />
+                    </div>
+                    <h4 className="text-2xl font-black text-gray-900">When will you move in?</h4>
+                    <p className="text-gray-500 font-medium mt-2">Select your preferred start date</p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="text-xs font-bold text-gray-400 uppercase tracking-widest">Move-in Date</label>
+                    <input 
+                      type="date" 
+                      className="w-full p-5 bg-gray-50 border border-gray-100 rounded-3xl font-black text-lg outline-none focus:ring-2 focus:ring-brand transition-all"
+                      value={moveInDate}
+                      onChange={(e) => setMoveInDate(e.target.value)}
+                      min={new Date().toISOString().split('T')[0]}
+                    />
+                  </div>
+                </motion.div>
+              ) : (
+                <motion.div
+                  initial={{ opacity: 0, x: 20 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  className="space-y-6"
+                >
+                  <div className="p-6 bg-gray-50 rounded-[32px] border border-gray-100 mb-8">
+                    <h4 className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-4">Security Deposit</h4>
+                    <div className="flex items-end justify-between mb-4">
+                      <div className="space-y-1">
+                        <p className="text-3xl font-black text-gray-900">₹{depositAmount}</p>
+                        <p className="text-[10px] font-bold text-gray-400 uppercase">Refundable Deposit</p>
+                      </div>
+                      <div className="flex gap-2">
+                        <button 
+                          onClick={() => setDepositAmount(listing.price)} 
+                          className={cn(
+                            "px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition-all",
+                            depositAmount === listing.price ? "bg-brand text-white" : "bg-white text-gray-500 shadow-sm"
+                          )}
+                        >
+                          1 Month
+                        </button>
+                        <button 
+                          onClick={() => setDepositAmount(listing.price * 2)}
+                          className={cn(
+                            "px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition-all",
+                            depositAmount === listing.price * 2 ? "bg-brand text-white" : "bg-white text-gray-500 shadow-sm"
+                          )}
+                        >
+                          2 Months
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="p-6 bg-gray-900 text-white rounded-[32px] shadow-xl shadow-black/20">
+                    <h4 className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-4">Booking Summary</h4>
+                    <div className="space-y-4">
+                      <div className="flex justify-between items-center">
+                        <span className="text-gray-400 font-bold text-xs uppercase">Property</span>
+                        <span className="font-black text-sm">{listing.title}</span>
+                      </div>
+                      <div className="flex justify-between items-center">
+                        <span className="text-gray-400 font-bold text-xs uppercase">Move-in Date</span>
+                        <span className="font-black text-sm">{new Date(moveInDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}</span>
+                      </div>
+                      <div className="flex justify-between items-center text-brand">
+                        <span className="font-bold text-xs uppercase">Monthly Rent</span>
+                        <span className="font-black text-sm">₹{listing.price}</span>
+                      </div>
+                      <div className="pt-4 border-t border-white/10 flex justify-between items-center">
+                        <span className="font-bold text-xs uppercase">Total to Pay Now</span>
+                        <span className="text-2xl font-black text-white">₹{depositAmount}</span>
+                      </div>
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+            </div>
+
+            <div className="p-6 border-t border-gray-100">
+              <Button 
+                className="w-full py-5 shadow-xl shadow-brand/20" 
+                onClick={bookingStep === 1 ? handleNextStep : handleBooking}
+              >
+                {bookingStep === 1 ? "Review Summary" : "Confirm & Pay Deposit"}
+              </Button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       <div className="relative h-80">
         <img 
           src={listing.images[0]} 
@@ -1301,7 +1582,7 @@ const ListingDetailsScreen = ({ listing, user, onBack, onBook, onToggleSave, onC
       {/* Footer Actions */}
       <div className="fixed bottom-0 left-0 right-0 p-4 bg-white border-t border-gray-100 flex gap-4 z-20">
         <Button variant="outline" className="flex-1 py-4">Make Offer</Button>
-        <Button className="flex-[2] py-4 shadow-xl shadow-brand/20" onClick={onBook}>Book Now</Button>
+        <Button className="flex-[2] py-4 shadow-xl shadow-brand/20" onClick={() => setShowBookingForm(true)}>Book Now</Button>
       </div>
     </div>
   );
@@ -1313,15 +1594,25 @@ const ReviewFormWrapper = ({ listingId, user, onReviewAdded }: { listingId: stri
 
   useEffect(() => {
     const checkBooking = async () => {
-      const { data, error } = await supabase
-        .from('bookings')
-        .select('id')
-        .eq('user_id', user.id)
-        .eq('listing_id', listingId)
-        .limit(1);
-      
-      setHasBooking(data && data.length > 0 ? true : false);
-      setChecking(false);
+      if (!isSupabaseConfigured) {
+        setChecking(false);
+        return;
+      }
+      try {
+        const { data, error } = await supabase
+          .from('bookings')
+          .select('id')
+          .eq('user_id', user.id)
+          .eq('listing_id', listingId)
+          .limit(1);
+        
+        if (error) throw error;
+        setHasBooking(data && data.length > 0 ? true : false);
+      } catch (err) {
+        console.error("Error checking booking:", err);
+      } finally {
+        setChecking(false);
+      }
     };
     checkBooking();
   }, [listingId, user.id]);
@@ -1355,20 +1646,41 @@ const BookingSuccessScreen = ({ onHome }: { onHome: () => void }) => {
   );
 };
 
-const MyBookingsScreen = ({ user, onBack, onReview }: { user: User, onBack: () => void, onReview: (listingId: string) => void }) => {
+const MyBookingsScreen = ({ user, onBack, onReview, onUpdateStatus }: { user: User, onBack: () => void, onReview: (listingId: string) => void, onUpdateStatus: (id: string, status: "cancelled" | "completed") => Promise<void> }) => {
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    const fetchBookings = async () => {
+  const fetchBookings = async () => {
+    if (!isSupabaseConfigured) {
+      setBookings([
+        {
+          id: "mock-book-1",
+          listingId: "1",
+          userId: user.id,
+          listingTitle: "Modern 1BHK in Indiranagar",
+          listingImage: "https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?auto=format&fit=crop&q=80&w=800",
+          price: 18000,
+          moveInDate: "2024-06-01",
+          depositAmount: 36000,
+          status: "confirmed",
+          createdAt: new Date().toISOString()
+        }
+      ]);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    try {
       const { data, error } = await supabase
         .from('bookings')
         .select('*')
         .eq('user_id', user.id)
         .order('created_at', { ascending: false });
       
+      if (error) throw error;
+      
       if (data) {
-        // Map snake_case to camelCase if needed, but I'll update types later or just map here
+        // Map snake_case to camelCase
         const mappedBookings = data.map((b: any) => ({
           id: b.id,
           listingId: b.listing_id,
@@ -1376,15 +1688,34 @@ const MyBookingsScreen = ({ user, onBack, onReview }: { user: User, onBack: () =
           listingTitle: b.listing_title,
           listingImage: b.listing_image,
           price: b.price,
+          moveInDate: b.move_in_date,
+          depositAmount: b.deposit_amount,
           status: b.status,
           createdAt: b.created_at
         }));
         setBookings(mappedBookings);
       }
+    } catch (err) {
+      console.error("Error fetching bookings:", err);
+    } finally {
       setLoading(false);
-    };
+    }
+  };
+
+  useEffect(() => {
     fetchBookings();
   }, [user.id]);
+
+  const handleStatusUpdate = async (id: string, status: "cancelled" | "completed") => {
+    const message = status === "cancelled" 
+      ? "Are you sure you want to cancel this booking?" 
+      : "Mark this booking as completed?";
+    
+    if (confirm(message)) {
+      await onUpdateStatus(id, status);
+      fetchBookings(); // Refresh list
+    }
+  };
 
   return (
     <div className="p-6 pb-24 bg-white min-h-screen">
@@ -1404,28 +1735,92 @@ const MyBookingsScreen = ({ user, onBack, onReview }: { user: User, onBack: () =
       ) : bookings.length > 0 ? (
         <div className="space-y-4">
           {bookings.map((booking) => (
-            <Card key={booking.id} className="p-4 flex gap-4 border border-gray-100">
-              <div className="w-24 h-24 rounded-2xl overflow-hidden bg-gray-100 shrink-0">
-                <img src={booking.listingImage} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-              </div>
-              <div className="flex flex-col justify-between flex-1">
-                <div>
-                  <div className="flex justify-between items-start">
-                    <h3 className="font-black text-gray-900 text-sm line-clamp-1">{booking.listingTitle}</h3>
-                    <Badge variant="success" className="text-[8px]">{booking.status}</Badge>
+            <Card key={booking.id} className="p-4 border border-gray-100 bg-white">
+              <div className="flex gap-4 mb-3">
+                <div className="w-20 h-20 rounded-2xl overflow-hidden bg-gray-100 shrink-0">
+                  <img src={booking.listingImage} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                </div>
+                <div className="flex flex-col justify-between flex-1">
+                  <div>
+                    <div className="flex justify-between items-start">
+                      <h3 className="font-black text-gray-900 text-sm line-clamp-1">{booking.listingTitle}</h3>
+                      <Badge 
+                        variant={
+                          booking.status === 'confirmed' || booking.status === 'completed' ? 'success' : 
+                          booking.status === 'cancelled' ? 'danger' : 'warning'
+                        } 
+                        className="text-[8px] uppercase font-black"
+                      >
+                        {booking.status}
+                      </Badge>
+                    </div>
+                    <p className="text-[10px] font-bold text-gray-400 mt-1 uppercase tracking-wider">Booked on {new Date(booking.createdAt).toLocaleDateString()}</p>
                   </div>
-                  <p className="text-xs font-bold text-gray-400 mt-1">Booked on {new Date(booking.createdAt).toLocaleDateString()}</p>
+                  <div className="flex justify-between items-end">
+                    <div>
+                      <p className="text-xs font-bold text-gray-400 uppercase tracking-tighter">Rent</p>
+                      <p className="text-sm font-black text-brand">₹{booking.price}</p>
+                    </div>
+                    {booking.moveInDate && (
+                      <div className="text-right">
+                        <p className="text-xs font-bold text-gray-400 uppercase tracking-tighter">Move-in</p>
+                        <p className="text-sm font-black text-gray-900">{new Date(booking.moveInDate).toLocaleDateString()}</p>
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div className="flex justify-between items-center mt-2">
-                  <p className="text-sm font-black text-brand">₹{booking.price}</p>
+              </div>
+              
+              {booking.depositAmount && (
+                <div className="pt-3 border-t border-gray-50 flex justify-between items-center bg-gray-50/50 -mx-4 px-4 py-2 mt-2">
+                  <p className="text-[10px] font-bold text-gray-400 uppercase">Deposit Paid</p>
+                  <p className="text-sm font-black text-gray-900">₹{booking.depositAmount}</p>
+                </div>
+              )}
+
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                {booking.status === 'pending' || booking.status === 'confirmed' ? (
+                  <>
+                    <Button 
+                      variant="outline" 
+                      className="py-2 text-[10px] border-red-100 text-red-600 hover:bg-red-50 hover:border-red-200"
+                      onClick={() => handleStatusUpdate(booking.id, "cancelled")}
+                    >
+                      Cancel Booking
+                    </Button>
+                    <Button 
+                      variant="secondary" 
+                      className="py-2 text-[10px]"
+                      onClick={() => handleStatusUpdate(booking.id, "completed")}
+                    >
+                      Mark Completed
+                    </Button>
+                  </>
+                ) : booking.status === 'completed' ? (
+                  <>
+                    <Button 
+                      variant="outline" 
+                      className="py-2 text-[10px]"
+                      onClick={() => onReview(booking.listingId)}
+                    >
+                      Rate & Review
+                    </Button>
+                    <Button 
+                      variant="secondary" 
+                      className="py-2 text-[10px]"
+                    >
+                      Book Again
+                    </Button>
+                  </>
+                ) : (
                   <Button 
-                    variant="secondary" 
-                    className="py-1 px-3 text-[10px]"
-                    onClick={() => onReview(booking.listingId)}
+                    variant="outline" 
+                    className="col-span-2 py-2 text-[10px]"
+                    onClick={onBack}
                   >
-                    Rate & Review
+                    Cancelled - Explore Others
                   </Button>
-                </div>
+                )}
               </div>
             </Card>
           ))}
@@ -1449,29 +1844,40 @@ const ChatsScreen = ({ user, onSelectConversation }: { user: User, onSelectConve
 
   useEffect(() => {
     const fetchConversations = async () => {
-      const { data, error } = await supabase
-        .from('conversations')
-        .select('*')
-        .contains('participant_ids', [user.id])
-        .order('last_message_at', { ascending: false });
-      
-      if (data) {
-        const enrichedConversations = await Promise.all(data.map(async (conv) => {
-          const otherId = conv.participant_ids.find((id: string) => id !== user.id);
-          const { data: otherProfile } = await supabase
-            .from('profiles')
-            .select('*')
-            .eq('id', otherId)
-            .single();
-          
-          return {
-            ...conv,
-            otherParticipant: otherProfile as User
-          };
-        }));
-        setConversations(enrichedConversations);
+      if (!isSupabaseConfigured) {
+        setLoading(false);
+        return;
       }
-      setLoading(false);
+      try {
+        const { data, error } = await supabase
+          .from('conversations')
+          .select('*')
+          .contains('participant_ids', [user.id])
+          .order('last_message_at', { ascending: false });
+        
+        if (error) throw error;
+        
+        if (data) {
+          const enrichedConversations = await Promise.all(data.map(async (conv) => {
+            const otherId = conv.participant_ids.find((id: string) => id !== user.id);
+            const { data: otherProfile } = await supabase
+              .from('profiles')
+              .select('*')
+              .eq('id', otherId)
+              .single();
+            
+            return {
+              ...conv,
+              otherParticipant: otherProfile as User
+            };
+          }));
+          setConversations(enrichedConversations);
+        }
+      } catch (err) {
+        console.error("Error fetching conversations:", err);
+      } finally {
+        setLoading(false);
+      }
     };
     fetchConversations();
   }, [user.id]);
@@ -1526,14 +1932,24 @@ const ChatDetailScreen = ({ user, conversation, onBack, socket }: { user: User, 
 
   useEffect(() => {
     const fetchMessages = async () => {
-      const { data, error } = await supabase
-        .from('messages')
-        .select('*')
-        .eq('conversation_id', conversation.id)
-        .order('created_at', { ascending: true });
-      
-      if (data) setMessages(data);
-      setLoading(false);
+      if (!isSupabaseConfigured) {
+        setLoading(false);
+        return;
+      }
+      try {
+        const { data, error } = await supabase
+          .from('messages')
+          .select('*')
+          .eq('conversation_id', conversation.id)
+          .order('created_at', { ascending: true });
+        
+        if (error) throw error;
+        if (data) setMessages(data);
+      } catch (err) {
+        console.error("Error fetching messages:", err);
+      } finally {
+        setLoading(false);
+      }
     };
     fetchMessages();
 
@@ -1560,6 +1976,7 @@ const ChatDetailScreen = ({ user, conversation, onBack, socket }: { user: User, 
 
   const handleSendMessage = async () => {
     if (!newMessage.trim()) return;
+    if (!isSupabaseConfigured) return;
 
     const msgData = {
       conversation_id: conversation.id,
@@ -1680,21 +2097,26 @@ const MapScreen = ({ onSelectListing, onBack }: { onSelectListing: (l: Listing) 
 
   useEffect(() => {
     const fetchListings = async () => {
-      const { data, error } = await supabase
-        .from('listings')
-        .select('*')
-        .eq('status', 'approved');
-      
-      if (data) {
-        setListings(data.map((l: any) => ({
-          ...l,
-          images: l.images || [],
-          amenities: l.amenities || [],
-          ownerId: l.owner_id,
-          reviewCount: l.review_count,
-          ownerRating: l.owner_rating,
-          ownerReviewCount: l.owner_review_count
-        })));
+      if (!isSupabaseConfigured) return;
+      try {
+        const { data, error } = await supabase
+          .from('listings')
+          .select('*')
+          .eq('status', 'approved');
+        
+        if (data) {
+          setListings(data.map((l: any) => ({
+            ...l,
+            images: l.images || [],
+            amenities: l.amenities || [],
+            ownerId: l.owner_id,
+            reviewCount: l.review_count,
+            ownerRating: l.owner_rating,
+            ownerReviewCount: l.owner_review_count
+          })));
+        }
+      } catch (err) {
+        console.error("Error fetching listings for map:", err);
       }
     };
     fetchListings();
@@ -2130,6 +2552,11 @@ const AddListingForm = ({ user, onBack, onSuccess }: { user: User, onBack: () =>
       return;
     }
 
+    if (!isSupabaseConfigured) {
+      alert("Database not configured. Cannot add listing.");
+      return;
+    }
+
     setLoading(true);
     const { error } = await supabase
       .from('listings')
@@ -2330,34 +2757,73 @@ const OwnerDashboard = ({ user, onSwitchMode }: { user: User, onSwitchMode: () =
   const [ownerReviews, setOwnerReviews] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [showAddForm, setShowAddForm] = useState(false);
+  const [activeOwnerTab, setActiveOwnerTab] = useState<"listings" | "bookings">("listings");
+  const [managedBookings, setManagedBookings] = useState<any[]>([]);
 
   const fetchData = async () => {
+    if (!isSupabaseConfigured) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
-    const { data: lData, error: lError } = await supabase
-      .from('listings')
-      .select('*')
-      .eq('owner_id', user.id);
-    
-    if (lData) {
-      setListings(lData);
+    try {
+      const { data: lData, error: lError } = await supabase
+        .from('listings')
+        .select('*')
+        .eq('owner_id', user.id);
       
-      const listingIds = lData.map(l => l.id);
-      if (listingIds.length > 0) {
-        const { data: rData, error: rError } = await supabase
-          .from('reviews')
-          .select('*, listings(title)')
-          .in('listing_id', listingIds)
-          .order('created_at', { ascending: false });
+      if (lError) throw lError;
+      
+      if (lData) {
+        setListings(lData);
         
-        if (rData) {
-          setOwnerReviews(rData.map((r: any) => ({
-            ...r,
-            listingTitle: r.listings?.title
-          })));
+        const listingIds = lData.map(l => l.id);
+        if (listingIds.length > 0) {
+          // Fetch reviews
+          const { data: rData, error: rError } = await supabase
+            .from('reviews')
+            .select('*, listings(title)')
+            .in('listing_id', listingIds)
+            .order('created_at', { ascending: false });
+          
+          if (rData) {
+            setOwnerReviews(rData.map((r: any) => ({
+              ...r,
+              listingTitle: r.listings?.title
+            })));
+          }
+
+          // Fetch bookings for these listings
+          const { data: bData, error: bError } = await supabase
+            .from('bookings')
+            .select('*, profiles(name, mobile)')
+            .in('listing_id', listingIds)
+            .order('created_at', { ascending: false });
+          
+          if (bData) {
+            setManagedBookings(bData.map((b: any) => ({
+              ...b,
+              userName: b.profiles?.name,
+              userMobile: b.profiles?.mobile
+            })));
+          }
         }
       }
+    } catch (err) {
+      console.error("Error fetching owner data:", err);
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
+  };
+
+  const handleUpdateBookingStatus = async (id: string, status: string) => {
+    const { error } = await supabase
+      .from('bookings')
+      .update({ status })
+      .eq('id', id);
+    
+    if (!error) fetchData();
+    else alert(error.message);
   };
 
   useEffect(() => {
@@ -2405,52 +2871,156 @@ const OwnerDashboard = ({ user, onSwitchMode }: { user: User, onSwitchMode: () =
         </Card>
       </div>
 
-      <div className="mb-8">
-        <div className="flex justify-between items-center mb-4">
-          <h4 className="text-lg font-black text-gray-900">Your Listings</h4>
-          <Button className="py-2 px-4 text-xs flex items-center gap-2">
-            <PlusCircle className="w-4 h-4" /> Add New
-          </Button>
-        </div>
-        
-        {loading ? (
-          <div className="space-y-4">
-            {[1, 2].map(i => <div key={i} className="h-24 bg-white rounded-3xl animate-pulse" />)}
+      {/* Owner Navigation Tabs */}
+      <div className="flex gap-4 mb-8 bg-white p-1.5 rounded-2xl border border-gray-100">
+        <button 
+          onClick={() => setActiveOwnerTab("listings")}
+          className={cn(
+            "flex-1 py-3 rounded-xl text-xs font-black uppercase tracking-wider transition-all",
+            activeOwnerTab === "listings" ? "bg-brand text-white shadow-lg shadow-brand/20" : "text-gray-400"
+          )}
+        >
+          Your Listings
+        </button>
+        <button 
+          onClick={() => setActiveOwnerTab("bookings")}
+          className={cn(
+            "flex-1 py-3 rounded-xl text-xs font-black uppercase tracking-wider transition-all",
+            activeOwnerTab === "bookings" ? "bg-brand text-white shadow-lg shadow-brand/20" : "text-gray-400"
+          )}
+        >
+          Manage Bookings
+          {managedBookings.filter(b => b.status === 'pending').length > 0 && (
+            <span className="ml-2 bg-red-500 text-white text-[8px] px-1.5 py-0.5 rounded-full ring-2 ring-white">
+              {managedBookings.filter(b => b.status === 'pending').length}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {activeOwnerTab === "listings" ? (
+        <div className="mb-8">
+          <div className="flex justify-between items-center mb-4">
+            <h4 className="text-lg font-black text-gray-900">Your Listings</h4>
           </div>
-        ) : listings.length > 0 ? (
-          <div className="space-y-4">
-            {listings.map((l) => (
-              <Card key={l.id} className="p-4 flex items-center justify-between">
-                <div className="flex items-center gap-4">
-                  <div className="w-16 h-16 bg-gray-100 rounded-2xl overflow-hidden">
-                    <img src={l.images[0]} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-                  </div>
-                  <div>
-                    <h5 className="font-black text-gray-900 text-sm">{l.title}</h5>
-                    <div className="flex items-center gap-2">
-                      <p className="text-xs font-bold text-brand">₹{l.price}/mo</p>
-                      {l.rating && (
-                        <div className="flex items-center gap-0.5">
-                          <Star className="w-2.5 h-2.5 text-yellow-500 fill-yellow-500" />
-                          <span className="text-[10px] font-black text-gray-900">{l.rating}</span>
-                        </div>
-                      )}
+          
+          {loading ? (
+            <div className="space-y-4">
+              {[1, 2].map(i => <div key={i} className="h-24 bg-white rounded-3xl animate-pulse" />)}
+            </div>
+          ) : listings.length > 0 ? (
+            <div className="space-y-4">
+              {listings.map((l) => (
+                <Card key={l.id} className="p-4 flex items-center justify-between hover:border-brand/30 transition-all cursor-pointer group">
+                  <div className="flex items-center gap-4">
+                    <div className="w-16 h-16 bg-gray-100 rounded-2xl overflow-hidden">
+                      <img src={l.images[0]} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
                     </div>
-                    <Badge variant={l.status === "approved" ? "success" : "warning"} className="mt-1 text-[8px]">
-                      {l.status}
+                    <div>
+                      <h5 className="font-black text-gray-900 text-sm">{l.title}</h5>
+                      <div className="flex items-center gap-2">
+                        <p className="text-xs font-bold text-brand">₹{l.price}/mo</p>
+                        {l.rating && (
+                          <div className="flex items-center gap-0.5">
+                            <Star className="w-2.5 h-2.5 text-yellow-500 fill-yellow-500" />
+                            <span className="text-[10px] font-black text-gray-900">{l.rating}</span>
+                          </div>
+                        )}
+                      </div>
+                      <Badge variant={l.status === "approved" ? "success" : "warning"} className="mt-1 text-[8px]">
+                        {l.status}
+                      </Badge>
+                    </div>
+                  </div>
+                  <ChevronRight className="w-5 h-5 text-gray-400 group-hover:text-brand transition-colors" />
+                </Card>
+              ))}
+            </div>
+          ) : (
+            <div className="bg-white rounded-3xl p-8 text-center border border-gray-100">
+              <p className="text-gray-400 font-bold italic">No listings yet.</p>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="mb-8">
+          <div className="flex justify-between items-center mb-4">
+            <h4 className="text-lg font-black text-gray-900">Guest Bookings</h4>
+          </div>
+          
+          {loading ? (
+            <div className="space-y-4">
+              {[1, 2].map(i => <div key={i} className="h-32 bg-white rounded-3xl animate-pulse" />)}
+            </div>
+          ) : managedBookings.length > 0 ? (
+            <div className="space-y-4">
+              {managedBookings.map((b) => (
+                <Card key={b.id} className="p-4 border-gray-100 bg-white">
+                  <div className="flex justify-between items-start mb-3">
+                    <div>
+                      <h5 className="font-black text-gray-900 text-sm">{b.listing_title}</h5>
+                      <p className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">Guest: {b.userName}</p>
+                    </div>
+                    <Badge variant={b.status === 'confirmed' || b.status === 'completed' ? 'success' : b.status === 'cancelled' ? 'danger' : 'warning'} className="text-[8px]">
+                      {b.status}
                     </Badge>
                   </div>
-                </div>
-                <ChevronRight className="w-5 h-5 text-gray-400" />
-              </Card>
-            ))}
-          </div>
-        ) : (
-          <div className="bg-white rounded-3xl p-8 text-center border border-gray-100">
-            <p className="text-gray-400 font-bold italic">No listings yet.</p>
-          </div>
-        )}
-      </div>
+                  
+                  <div className="flex justify-between items-center bg-gray-50 -mx-4 px-4 py-2 my-2">
+                    <div>
+                      <p className="text-[8px] font-bold text-gray-400 uppercase">Rent</p>
+                      <p className="text-xs font-black text-brand">₹{b.price}</p>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-[8px] font-bold text-gray-400 uppercase">Move-in</p>
+                      <p className="text-xs font-black text-gray-900">{new Date(b.move_in_date).toLocaleDateString()}</p>
+                    </div>
+                  </div>
+
+                  <div className="flex gap-2 mt-3">
+                    {b.status === 'pending' && (
+                      <>
+                        <Button 
+                          variant="secondary" 
+                          className="flex-1 py-2 text-[10px]"
+                          onClick={() => handleUpdateBookingStatus(b.id, 'confirmed')}
+                        >
+                          Confirm
+                        </Button>
+                        <Button 
+                          variant="outline" 
+                          className="flex-1 py-2 text-[10px] text-red-600 border-red-100"
+                          onClick={() => handleUpdateBookingStatus(b.id, 'cancelled')}
+                        >
+                          Reject
+                        </Button>
+                      </>
+                    )}
+                    {b.status === 'confirmed' && (
+                      <Button 
+                        variant="secondary" 
+                        className="w-full py-2 text-[10px]"
+                        onClick={() => handleUpdateBookingStatus(b.id, 'completed')}
+                      >
+                        Mark as Completed
+                      </Button>
+                    )}
+                    {(b.status === 'completed' || b.status === 'cancelled') && (
+                      <p className="w-full text-center text-[10px] font-bold text-gray-400 py-2">
+                        Status Finalized
+                      </p>
+                    )}
+                  </div>
+                </Card>
+              ))}
+            </div>
+          ) : (
+            <div className="bg-white rounded-3xl p-8 text-center border border-gray-100">
+              <p className="text-gray-400 font-bold italic">No bookings received yet.</p>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="mb-8">
         <h4 className="text-lg font-black text-gray-900 mb-4">Property Performance</h4>
@@ -2495,7 +3065,7 @@ const OwnerDashboard = ({ user, onSwitchMode }: { user: User, onSwitchMode: () =
 
 export default function App() {
   const [showSplash, setShowSplash] = useState(true);
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<User | null>(MOCK_USER);
   const [activeTab, setActiveTab] = useState("home");
   const [selectedListing, setSelectedListing] = useState<Listing | null>(null);
   const [showBookingSuccess, setShowBookingSuccess] = useState(false);
@@ -2507,6 +3077,10 @@ export default function App() {
 
   const handleStartChat = async (otherUserId: string) => {
     if (!user) return;
+    if (!isSupabaseConfigured) {
+      alert("Messaging is currently unavailable. Please configure Supabase first.");
+      return;
+    }
     
     // Check if conversation already exists
     const { data: existing } = await supabase
@@ -2558,44 +3132,57 @@ export default function App() {
   useEffect(() => {
     // Check for existing session
     const checkSession = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (session?.user) {
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('*')
-          .eq('id', session.user.id)
-          .single();
-        
-        if (profile) {
-          setUser({
-            ...profile,
-            savedListings: profile.saved_listings || []
-          } as User);
+      if (!isSupabaseConfigured) return;
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (session?.user) {
+          const { data: profile, error } = await supabase
+            .from('profiles')
+            .select('*')
+            .eq('id', session.user.id)
+            .single();
+          
+          if (error) throw error;
+          
+          if (profile) {
+            setUser({
+              ...profile,
+              savedListings: profile.saved_listings || []
+            } as User);
+          }
         }
+      } catch (err) {
+        console.error("Error checking session:", err);
       }
     };
     checkSession();
 
     // Listen for auth changes
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
-      if (event === 'SIGNED_IN' && session?.user) {
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('*')
-          .eq('id', session.user.id)
-          .single();
-        if (profile) {
-          setUser({
-            ...profile,
-            savedListings: profile.saved_listings || []
-          } as User);
+    let subscription: any = null;
+    if (isSupabaseConfigured) {
+      const { data } = supabase.auth.onAuthStateChange(async (event, session) => {
+        if (event === 'SIGNED_IN' && session?.user) {
+          const { data: profile } = await supabase
+            .from('profiles')
+            .select('*')
+            .eq('id', session.user.id)
+            .single();
+          if (profile) {
+            setUser({
+              ...profile,
+              savedListings: profile.saved_listings || []
+            } as User);
+          }
+        } else if (event === 'SIGNED_OUT') {
+          setUser(MOCK_USER);
         }
-      } else if (event === 'SIGNED_OUT') {
-        setUser(null);
-      }
-    });
+      });
+      subscription = data.subscription;
+    }
 
-    return () => subscription.unsubscribe();
+    return () => {
+      if (subscription) subscription.unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
@@ -2632,10 +3219,15 @@ export default function App() {
   }, [user]);
 
   if (showSplash) return <SplashScreen onFinish={() => setShowSplash(false)} />;
-  if (!user) return <AuthScreen onLogin={setUser} />;
+  // Auth currently disabled as requested
+  // if (!user) return <AuthScreen onLogin={setUser} />;
 
-  const handleBook = async () => {
+  const handleBook = async (bookingData: { moveInDate: string, depositAmount: number }) => {
     if (!user || !selectedListing) return;
+    if (!isSupabaseConfigured) {
+      alert("Database not configured. Cannot process booking.");
+      return;
+    }
     const { data, error } = await supabase
       .from('bookings')
       .insert({
@@ -2644,6 +3236,8 @@ export default function App() {
         listing_title: selectedListing.title,
         listing_image: selectedListing.images[0],
         price: selectedListing.price,
+        move_in_date: bookingData.moveInDate,
+        deposit_amount: bookingData.depositAmount,
         status: 'pending'
       })
       .select()
@@ -2659,6 +3253,40 @@ export default function App() {
           body: `You have a new booking for ${selectedListing.title}`
         });
       }
+
+      // Trigger Emails
+      const triggerEmails = async () => {
+        try {
+          // Fetch owner's email
+          const { data: ownerData } = await supabase
+            .from('profiles')
+            .select('email')
+            .eq('id', selectedListing.ownerId)
+            .single();
+          
+          if (ownerData?.email) {
+            await fetch("/api/send-booking-email", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                guestEmail: user.email,
+                ownerEmail: ownerData.email,
+                bookingDetails: {
+                  listingTitle: selectedListing.title,
+                  moveInDate: bookingData.moveInDate,
+                  depositAmount: bookingData.depositAmount,
+                  status: 'pending'
+                }
+              })
+            });
+          }
+        } catch (emailErr) {
+          console.error("Error triggering emails:", emailErr);
+        }
+      };
+      
+      triggerEmails();
+
       setSelectedListing(null);
       setShowBookingSuccess(true);
     } else {
@@ -2668,6 +3296,7 @@ export default function App() {
 
   const handleToggleSave = async (listingId: string) => {
     if (!user) return;
+    if (!isSupabaseConfigured) return;
     const isSaved = user.savedListings?.includes(listingId);
     let newSaved = [...(user.savedListings || [])];
 
@@ -2686,6 +3315,22 @@ export default function App() {
       setUser({ ...user, savedListings: newSaved });
     } else {
       alert(error.message);
+    }
+  };
+
+  const handleUpdateBookingStatus = async (bookingId: string, newStatus: "cancelled" | "completed") => {
+    if (!user) return;
+    if (!isSupabaseConfigured) return;
+    const { error } = await supabase
+      .from('bookings')
+      .update({ status: newStatus })
+      .eq('id', bookingId);
+
+    if (error) {
+      alert(error.message);
+    } else {
+      // Refresh user if needed or just let the screens refresh via state
+      // For now, simple alert or just silent success as the screen will refresh on re-render if we use state
     }
   };
 
@@ -2736,7 +3381,9 @@ export default function App() {
       <MyBookingsScreen 
         user={user} 
         onBack={() => setCurrentScreen(null)} 
+        onUpdateStatus={handleUpdateBookingStatus}
         onReview={async (listingId) => {
+          if (!isSupabaseConfigured) return;
           const { data, error } = await supabase
             .from('listings')
             .select('*')
@@ -2784,7 +3431,11 @@ export default function App() {
       case "profile": return (
         <ProfileScreen 
           user={user} 
-          onLogout={() => setUser(null)} 
+          onLogout={() => {
+            // Simplified for no-auth demo
+            alert("Logging out from demo user...");
+            setUser(MOCK_USER);
+          }} 
           onSwitchMode={() => setMode("owner")} 
           onNavigate={setCurrentScreen}
           onTabChange={setActiveTab}
